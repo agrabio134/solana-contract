@@ -1,77 +1,34 @@
 use anchor_lang::prelude::*;
-use anchor_spl::{
-    associated_token::AssociatedToken,
-    token::{Mint, Token, TokenAccount},
-};
-
-use crate::state::{CurveConfiguration, LiquidityPool, LiquidityPoolAccount};
-
-pub fn buy(ctx: Context<Buy>, amount: u64) -> Result<()> {
-    let pool = &mut ctx.accounts.pool;
-
-    let token_one_accounts = (
-        &mut *ctx.accounts.token_mint,
-        &mut *ctx.accounts.pool_token_account,
-        &mut *ctx.accounts.user_token_account,
-    );
-
-    pool.buy(
-        token_one_accounts,
-        &mut ctx.accounts.pool_sol_vault,
-        amount,
-        &ctx.accounts.user,
-        &ctx.accounts.token_program,
-        &ctx.accounts.system_program,
-    )?;
-    Ok(())
-}
+use anchor_spl::token::{Token, TokenAccount};
+use crate::state::{LiquidityPool, LiquidityPoolAccount};
+use crate::utils::calculate_tokens_out;
+use crate::utils::calculate_fee;
+use crate::errors::CustomError;
 
 #[derive(Accounts)]
 pub struct Buy<'info> {
-    #[account(
-        mut,
-        seeds = [CurveConfiguration::SEED.as_bytes()],
-        bump,
-    )]
-    pub dex_configuration_account: Box<Account<'info, CurveConfiguration>>,
-
-    #[account(
-        mut,
-        seeds = [LiquidityPool::POOL_SEED_PREFIX.as_bytes(), token_mint.key().as_ref()],
-        bump = pool.bump
-    )]
-    pub pool: Box<Account<'info, LiquidityPool>>,
-
-    #[account(mut)]
-    pub token_mint: Box<Account<'info, Mint>>,
-
-    #[account(
-        mut,
-        associated_token::mint = token_mint,
-        associated_token::authority = pool
-    )]
-    pub pool_token_account: Box<Account<'info, TokenAccount>>,
-
-    /// CHECK:
-    #[account(
-        mut,
-        seeds = [LiquidityPool::SOL_VAULT_PREFIX.as_bytes(), token_mint.key().as_ref()],
-        bump
-    )]
-    pub pool_sol_vault: AccountInfo<'info>,
-
-    #[account(
-        init_if_needed,
-        payer = user,
-        associated_token::mint = token_mint,
-        associated_token::authority = user,
-    )]
-    pub user_token_account: Box<Account<'info, TokenAccount>>,
-
     #[account(mut)]
     pub user: Signer<'info>,
-    pub rent: Sysvar<'info, Rent>,
-    pub system_program: Program<'info, System>,
+    #[account(mut, has_one = token)]
+    pub liquidity_pool: Account<'info, LiquidityPool>,
+    #[account(mut)]
+    pub user_token: Account<'info, TokenAccount>, // User's ATA
+    #[account(mut)]
+    pub token_vault: Account<'info, TokenAccount>, // Escrow token vault
+    #[account(mut)]
+    pub sol_vault: AccountInfo<'info>, // Escrow SOL vault (system account)
     pub token_program: Program<'info, Token>,
-    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
+}
+
+pub fn handler(ctx: Context<Buy>, amount: u64) -> Result<()> {
+    ctx.accounts.liquidity_pool.buy(
+        &mut ctx.accounts.user_token,
+        &mut ctx.accounts.token_vault,
+        &mut ctx.accounts.sol_vault,
+        &ctx.accounts.user,
+        amount,
+        &ctx.accounts.token_program,
+        &ctx.accounts.system_program,
+    )
 }
